@@ -7,6 +7,20 @@ from loss_functions import neg_elbo
 import torch
 from anomaly_score import anomaly_score
 from sklearn.metrics import precision_recall_fscore_support, roc_auc_score, average_precision_score
+from baselines import MahalanobisBaseline
+
+
+# threshold = 99th percentile of clean validation scores, then threshold-based and threshold-free metrics
+def evaluate(val_scores, test_scores, y_test):
+    thr = np.percentile(val_scores, 99)
+    preds = test_scores > thr
+    p, r, f1, _ = precision_recall_fscore_support(y_test, preds, average="binary", zero_division=0)
+    return {
+        "precision": p, "recall": r, "F1": f1,
+        "ROC-AUC": roc_auc_score(y_test, test_scores),
+        "PR-AUC": average_precision_score(y_test, test_scores),
+    }
+
 
 def main():
     torch.manual_seed(42)
@@ -17,6 +31,7 @@ def main():
 
     WINDOW = 48
     PERIOD = 168
+    EPOCHS = 100
 
     # last 20% reserved for testing
     split = int(0.8 * len(series))
@@ -51,7 +66,7 @@ def main():
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
 
     # training
-    for epoch in range(30):
+    for epoch in range(EPOCHS):
         model.train()
         total, n = 0.0, 0
         # go over each minibatch
@@ -88,17 +103,22 @@ def main():
         print("no anomalous test windows, skipping metrics")
         return
 
-    # investigate test scores w/ anomaly score greater than 99th percentile
     val_scores = clean.numpy()
-    thr = np.percentile(val_scores, 99)
-    preds = test_scores > thr
-    p, r, f1, _ = precision_recall_fscore_support(y_test, preds, average="binary", zero_division=0)
-    print(f"threshold {thr:.2f}  precision {p:.3f}  recall {r:.3f}  F1 {f1:.3f}")
+    print(f"VAE threshold (99th pct of clean val scores): {np.percentile(val_scores, 99):.2f}")
 
-    # threshold-free metrics: how well the scores rank anomalous above normal windows
-    roc_auc = roc_auc_score(y_test, test_scores)
-    pr_auc = average_precision_score(y_test, test_scores)
-    print(f"ROC-AUC {roc_auc:.3f}  PR-AUC {pr_auc:.3f}  (PR-AUC random baseline = positive rate {y_test.mean():.3f})")
+    # baseline: Gaussian on the same clean training windows the VAE was trained on
+    maha = MahalanobisBaseline().fit(X_tr.numpy())
+
+    results = {
+        "Mahalanobis": evaluate(maha.score(X_val.numpy()), maha.score(X_test.numpy()), y_test),
+        "VAE": evaluate(val_scores, test_scores, y_test),
+    }
+
+    cols = ["precision", "recall", "F1", "ROC-AUC", "PR-AUC"]
+    print(f"\n{'method':<14}" + "".join(f"{c:>11}" for c in cols))
+    for name, m in results.items():
+        print(f"{name:<14}" + "".join(f"{m[c]:>11.3f}" for c in cols))
+    print(f"(PR-AUC random baseline = positive rate {y_test.mean():.3f})")
 
 if __name__=="__main__":
     main()
