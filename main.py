@@ -61,6 +61,12 @@ def main():
     n_val = int(0.1*len(X))
     X_tr, X_val = X[:len(X) - n_val - WINDOW], X[len(X) - n_val:]
 
+    # standardize every window with statistics from the clean training windows only
+    mean, std = X_tr.mean(), X_tr.std()
+    def normalize(x):
+        return (x - mean) / std
+    X_tr, X_val = normalize(X_tr), normalize(X_val)
+
     loader = DataLoader(TensorDataset(X_tr), batch_size=256, shuffle=True)
     model = VAE(window=WINDOW)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
@@ -89,14 +95,14 @@ def main():
         print(f"epoch {epoch+1:02d}  train {train_loss:.2f}  val {val_loss:.2f}")
 
     # sanity check that outliers have higher anomaly scores than non-outliers
-    removed = torch.from_numpy(np.ascontiguousarray(training_windows[outlier_window], dtype=np.float32))
+    removed = normalize(torch.from_numpy(np.ascontiguousarray(training_windows[outlier_window], dtype=np.float32)))
     clean = anomaly_score(model, X_val)
     removed = anomaly_score(model, removed)
     print("Clean val mean score: ", clean.mean().item())
     print("Removed window mean score: ", removed.mean().item())
 
     # get scores for test windows
-    X_test = torch.from_numpy(np.ascontiguousarray(test_windows, dtype=np.float32))
+    X_test = normalize(torch.from_numpy(np.ascontiguousarray(test_windows, dtype=np.float32)))
     test_scores = anomaly_score(model, X_test).numpy()
 
     if y_test.sum()==0: 
