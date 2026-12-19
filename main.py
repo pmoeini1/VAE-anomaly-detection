@@ -6,7 +6,7 @@ from VAE import VAE
 from loss_functions import neg_elbo
 import torch
 from anomaly_score import anomaly_score
-from sklearn.metrics import precision_recall_fscore_support
+from sklearn.metrics import precision_recall_fscore_support, roc_auc_score, average_precision_score
 
 def main():
     torch.manual_seed(42)
@@ -94,6 +94,11 @@ def main():
     preds = test_scores > thr
     p, r, f1, _ = precision_recall_fscore_support(y_test, preds, average="binary", zero_division=0)
     print(f"threshold {thr:.2f}  precision {p:.3f}  recall {r:.3f}  F1 {f1:.3f}")
+
+    # threshold-free metrics: how well the scores rank anomalous above normal windows
+    roc_auc = roc_auc_score(y_test, test_scores)
+    pr_auc = average_precision_score(y_test, test_scores)
+    print(f"ROC-AUC {roc_auc:.3f}  PR-AUC {pr_auc:.3f}  (PR-AUC random baseline = positive rate {y_test.mean():.3f})")
 
 if __name__=="__main__":
     main()

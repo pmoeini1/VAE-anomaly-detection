@@ -21,8 +21,13 @@ An anomaly detector for a time series, built with a variational autoencoder (VAE
 | Precision | 0.865 |
 | Recall | 0.817 |
 | F1 | 0.840 |
+| ROC-AUC | 0.917 |
+| PR-AUC (average precision) | 0.925 |
+| Positive rate in test windows (PR-AUC random baseline) | 0.387 |
 
 Anomaly score is the negative log-likelihood of a window, so lower (including negative) values mean the window looks normal.
+
+ROC-AUC and PR-AUC don't depend on a threshold: they measure how well the scores rank anomalous windows above normal ones across every possible threshold. A random scorer gets 0.5 ROC-AUC, and PR-AUC equal to the positive rate.
 
 ## Limitations
 
