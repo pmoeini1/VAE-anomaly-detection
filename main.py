@@ -8,6 +8,7 @@ import torch
 from anomaly_score import anomaly_score
 from sklearn.metrics import precision_recall_fscore_support, roc_auc_score, average_precision_score
 from baselines import MahalanobisBaseline
+from synthetic import ANOMALY_TYPES, inject_anomalies
 
 
 # threshold = 99th percentile of clean validation scores, then threshold-based and threshold-free metrics
@@ -32,6 +33,7 @@ def main():
     WINDOW = 48
     PERIOD = 168
     EPOCHS = 100
+    N_EVENTS = 10  # synthetic anomalies injected per type
 
     # last 20% reserved for testing
     split = int(0.8 * len(series))
@@ -105,26 +107,55 @@ def main():
     X_test = normalize(torch.from_numpy(np.ascontiguousarray(test_windows, dtype=np.float32)))
     test_scores = anomaly_score(model, X_test).numpy()
 
-    if y_test.sum()==0: 
-        print("no anomalous test windows, skipping metrics")
-        return
-
     val_scores = clean.numpy()
     print(f"VAE threshold (99th pct of clean val scores): {np.percentile(val_scores, 99):.2f}")
 
     # baseline: Gaussian on the same clean training windows the VAE was trained on
     maha = MahalanobisBaseline().fit(X_tr.numpy())
-
-    results = {
-        "Mahalanobis": evaluate(maha.score(X_val.numpy()), maha.score(X_test.numpy()), y_test),
-        "VAE": evaluate(val_scores, test_scores, y_test),
-    }
+    maha_val = maha.score(X_val.numpy())
 
     cols = ["precision", "recall", "F1", "ROC-AUC", "PR-AUC"]
-    print(f"\n{'method':<14}" + "".join(f"{c:>11}" for c in cols))
-    for name, m in results.items():
-        print(f"{name:<14}" + "".join(f"{m[c]:>11.3f}" for c in cols))
-    print(f"(PR-AUC random baseline = positive rate {y_test.mean():.3f})")
+    def print_table(results):
+        print(f"{'method':<14}" + "".join(f"{c:>11}" for c in cols))
+        for name, m in results.items():
+            print(f"{name:<14}" + "".join(f"{m[c]:>11.3f}" for c in cols))
+
+    # evaluation 1: test windows labeled by the weekly-residual IQR rule
+    print("\n== IQR-rule labels ==")
+    if y_test.sum() == 0:
+        print("no anomalous test windows, skipping metrics")
+    else:
+        print_table({
+            "Mahalanobis": evaluate(maha_val, maha.score(X_test.numpy()), y_test),
+            "VAE": evaluate(val_scores, test_scores, y_test),
+        })
+        print(f"(PR-AUC random baseline = positive rate {y_test.mean():.3f})")
+
+    # evaluation 2: inject known anomalies of one type at a time into the test series
+    # positives = windows touching an injected point; negatives = windows with no injected
+    # and no natural (IQR-rule) anomaly; windows with only natural anomalies are left out
+    print("\n== Synthetic anomalies ==")
+    rng = np.random.default_rng(0)
+    summary = {"Mahalanobis": [], "VAE": []}
+    for kind in ANOMALY_TYPES:
+        injected_raw, injected = inject_anomalies(test_raw, kind, N_EVENTS, WINDOW, rng, float(std))
+        y_inj = sliding_window_view(injected, WINDOW).any(axis=1)
+        keep = y_inj | ~y_test
+        windows = np.ascontiguousarray(sliding_window_view(injected_raw, WINDOW)[keep], dtype=np.float32)
+        X_inj = normalize(torch.from_numpy(windows))
+        y = y_inj[keep]
+
+        results = {
+            "Mahalanobis": evaluate(maha_val, maha.score(X_inj.numpy()), y),
+            "VAE": evaluate(val_scores, anomaly_score(model, X_inj).numpy(), y),
+        }
+        for name, m in results.items():
+            summary[name].append(m)
+        print(f"\n-- {kind}  ({N_EVENTS} events, positive rate {y.mean():.3f})")
+        print_table(results)
+
+    print("\n-- mean over anomaly types")
+    print_table({name: {c: np.mean([m[c] for m in ms]) for c in cols} for name, ms in summary.items()})
 
 if __name__=="__main__":
     main()
